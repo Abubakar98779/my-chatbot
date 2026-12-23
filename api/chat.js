@@ -1,7 +1,5 @@
-// Models to try in order if one is overloaded (503) or rate-limited (429)
-const MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
-const RATE_LIMIT_MSG =
-  "I'm getting a lot of messages right now—please try again in a few seconds.";
+// Fastest active model first, then backups
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -11,9 +9,7 @@ export default async function handler(req, res) {
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return res
-      .status(500)
-      .json({ error: 'Server is missing GEMINI_API_KEY.' });
+    return res.status(500).json({ error: 'Server is missing GEMINI_API_KEY.' });
   }
 
   const systemPrompt = (
@@ -30,8 +26,9 @@ export default async function handler(req, res) {
   }
 
   const rawHistory = Array.isArray(body?.history) ? body.history : [];
-
+  // Keep only the last 10 messages so long chats stay fast
   const contents = rawHistory
+    .slice(-10)
     .filter(
       (msg) =>
         (msg?.role === 'user' || msg?.role === 'model') &&
@@ -51,6 +48,12 @@ export default async function handler(req, res) {
 
   const payload = {
     contents,
+    generationConfig: {
+      thinkingConfig: {
+        thinkingLevel: 'low', // Lowest latency while keeping solid chat quality
+      },
+      maxOutputTokens: 1024,
+    },
     ...(systemPrompt && {
       system_instruction: {
         parts: [{ text: systemPrompt }],
@@ -62,7 +65,7 @@ export default async function handler(req, res) {
     let lastStatus = 500;
 
     for (const model of MODELS) {
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
 
       const geminiRes = await fetch(apiUrl, {
         method: 'POST',
@@ -75,39 +78,60 @@ export default async function handler(req, res) {
 
       lastStatus = geminiRes.status;
 
-      // If this model is overloaded or rate-limited, try the next one
       if (geminiRes.status === 503 || geminiRes.status === 429) {
-        console.warn(`Model ${model} returned ${geminiRes.status}, trying fallback...`);
         continue;
       }
 
-      const data = await geminiRes.json();
-
       if (!geminiRes.ok) {
-        console.error(`Gemini API error (${model}):`, geminiRes.status, data);
+        const errData = await geminiRes.json().catch(() => ({}));
+        console.error(`Gemini API error (${model}):`, geminiRes.status, errData);
         return res.status(geminiRes.status).json({
           error: 'Something went wrong while generating a reply. Please try again.',
         });
       }
 
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const reply = parts
-        .filter((part) => typeof part.text === 'string' && !part.thought)
-        .map((part) => part.text)
-        .join('')
-        .trim();
+      // Stream text chunks straight to the browser as they arrive
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('X-Accel-Buffering', 'no');
 
-      if (!reply) {
-        return res.status(502).json({
-          error: 'No response was returned. Please try rephrasing your message.',
-        });
+      const reader = geminiRes.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const jsonStr = line.slice(6).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+
+          try {
+            const parsed = JSON.parse(jsonStr);
+            const parts = parsed?.candidates?.[0]?.content?.parts || [];
+            const chunk = parts
+              .filter((p) => typeof p.text === 'string' && !p.thought)
+              .map((p) => p.text)
+              .join('');
+            if (chunk) res.write(chunk);
+          } catch {
+            // Skip incomplete SSE line
+          }
+        }
       }
 
-      return res.status(200).json({ reply });
+      return res.end();
     }
 
-    // All models were busy/overloaded
-    return res.status(lastStatus).json({ error: RATE_LIMIT_MSG });
+    return res.status(lastStatus).json({
+      error: "I'm getting a lot of messages right now—please try again in a few seconds.",
+    });
   } catch (err) {
     console.error('Server error:', err);
     return res

@@ -74,7 +74,6 @@ export default async function handler(req, res) {
       thinkingConfig: {
         thinkingLevel: 'low',
       },
-      maxOutputTokens: 8192,
     },
     ...(systemPrompt && {
       system_instruction: {

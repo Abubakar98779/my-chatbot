@@ -1,5 +1,5 @@
 // Models to try in order if one is overloaded (503) or rate-limited (429)
-const MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 const RATE_LIMIT_MSG =
   "I'm getting a lot of messages right now—please try again in a few seconds.";
 

@@ -53,7 +53,6 @@ export default async function handler(req, res) {
       thinkingConfig: {
         thinkingLevel: 'low', // Lowest latency while keeping solid chat quality
       },
-      maxOutputTokens: 1024,
     },
     ...(systemPrompt && {
       system_instruction: {

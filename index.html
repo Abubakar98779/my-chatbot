@@ -1507,34 +1507,57 @@
       }
     }
 
-    // Voice Input (Web Speech API)
+ // Voice Input (Live Typing via Web Speech API)
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
       const recognition = new SpeechRecognition();
       recognition.lang = 'en-US';
-      recognition.interimResults = false;
+      recognition.interimResults = true; // Shows words live as you speak
+      recognition.continuous = true;     // Keeps listening until you tap the mic again
+
       let listening = false;
+      let baseText = '';
 
       micBtn.addEventListener('click', () => {
         if (listening) {
           recognition.stop();
         } else {
+          baseText = userInput.value.trim();
           recognition.start();
         }
       });
 
-      recognition.onstart = () => { listening = true; micBtn.classList.add('recording'); };
-      recognition.onend = () => { listening = false; micBtn.classList.remove('recording'); };
+      recognition.onstart = () => {
+        listening = true;
+        micBtn.classList.add('recording');
+      };
+
+      recognition.onend = () => {
+        listening = false;
+        micBtn.classList.remove('recording');
+      };
+
       recognition.onresult = (e) => {
-        const transcript = e.results[0][0].transcript;
-        userInput.value = (userInput.value ? userInput.value + ' ' : '') + transcript;
+        let finalText = '';
+        let interimText = '';
+
+        for (let i = 0; i < e.results.length; i++) {
+          const transcript = e.results[i][0].transcript;
+          if (e.results[i].isFinal) {
+            finalText += transcript;
+          } else {
+            interimText += transcript;
+          }
+        }
+
+        const spoken = (finalText + interimText).trim();
+        userInput.value = baseText ? `${baseText} ${spoken}` : spoken;
         autoResize();
         userInput.focus();
       };
     } else {
       micBtn.style.display = 'none';
     }
-
     // Form & Click Listeners
     chatForm.addEventListener('submit', (e) => {
       e.preventDefault();

@@ -1483,7 +1483,8 @@
           scrollToBottom();
         }
 
-        if (fullReply.trim()) {
+       if (fullReply.trim()) {
+          updateMessageActions(botBubble.closest('.msg-row'), fullReply.trim());
           chat.messages.push({ role: 'model', text: fullReply.trim() });
           saveChats();
         }

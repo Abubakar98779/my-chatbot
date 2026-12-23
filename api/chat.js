@@ -1,5 +1,5 @@
-const MODEL = 'gemini-3.8-flash';
-const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+// Models to try in order if one is overloaded (503) or rate-limited (429)
+const MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 const RATE_LIMIT_MSG =
   "I'm getting a lot of messages right now—please try again in a few seconds.";
 
@@ -31,7 +31,6 @@ export default async function handler(req, res) {
 
   const rawHistory = Array.isArray(body?.history) ? body.history : [];
 
-  // Keep only valid, non-empty turns in Gemini's expected format
   const contents = rawHistory
     .filter(
       (msg) =>
@@ -44,7 +43,6 @@ export default async function handler(req, res) {
       parts: [{ text: msg.text.trim() }],
     }));
 
-  // Gemini 3.8 Flash requires history to end with a "user" turn
   if (contents.length === 0 || contents[contents.length - 1].role !== 'user') {
     return res
       .status(400)
@@ -61,42 +59,55 @@ export default async function handler(req, res) {
   };
 
   try {
-    const geminiRes = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify(payload),
-    });
+    let lastStatus = 500;
 
-    if (geminiRes.status === 429) {
-      return res.status(429).json({ error: RATE_LIMIT_MSG });
-    }
+    for (const model of MODELS) {
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
-    const data = await geminiRes.json();
-
-    if (!geminiRes.ok) {
-      console.error('Gemini API error:', geminiRes.status, data);
-      return res.status(geminiRes.status).json({
-        error: 'Something went wrong while generating a reply. Please try again.',
+      const geminiRes = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(payload),
       });
+
+      lastStatus = geminiRes.status;
+
+      // If this model is overloaded or rate-limited, try the next one
+      if (geminiRes.status === 503 || geminiRes.status === 429) {
+        console.warn(`Model ${model} returned ${geminiRes.status}, trying fallback...`);
+        continue;
+      }
+
+      const data = await geminiRes.json();
+
+      if (!geminiRes.ok) {
+        console.error(`Gemini API error (${model}):`, geminiRes.status, data);
+        return res.status(geminiRes.status).json({
+          error: 'Something went wrong while generating a reply. Please try again.',
+        });
+      }
+
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const reply = parts
+        .filter((part) => typeof part.text === 'string' && !part.thought)
+        .map((part) => part.text)
+        .join('')
+        .trim();
+
+      if (!reply) {
+        return res.status(502).json({
+          error: 'No response was returned. Please try rephrasing your message.',
+        });
+      }
+
+      return res.status(200).json({ reply });
     }
 
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    const reply = parts
-      .filter((part) => typeof part.text === 'string' && !part.thought)
-      .map((part) => part.text)
-      .join('')
-      .trim();
-
-    if (!reply) {
-      return res.status(502).json({
-        error: 'No response was returned. Please try rephrasing your message.',
-      });
-    }
-
-    return res.status(200).json({ reply });
+    // All models were busy/overloaded
+    return res.status(lastStatus).json({ error: RATE_LIMIT_MSG });
   } catch (err) {
     console.error('Server error:', err);
     return res

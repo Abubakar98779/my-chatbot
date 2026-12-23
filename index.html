@@ -370,7 +370,7 @@
       userInput.style.height = Math.min(userInput.scrollHeight, 140) + 'px';
     }
 
-    async function sendMessage(text) {
+async function sendMessage(text) {
       const trimmed = text.trim();
       if (!trimmed || isLoading) return;
 
@@ -392,25 +392,33 @@
 
         hideTyping();
 
-        if (res.status === 429) {
-          chatHistory.pop();
-          appendMessage('error', RATE_LIMIT_MSG);
-          return;
-        }
-
-        const data = await res.json().catch(() => ({}));
-
         if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
           chatHistory.pop();
           appendMessage(
             'error',
-            data.error || 'Something went wrong. Please try again.'
+            res.status === 429
+              ? RATE_LIMIT_MSG
+              : data.error || 'Something went wrong. Please try again.'
           );
           return;
         }
 
-        chatHistory.push({ role: 'model', text: data.reply });
-        appendMessage('model', data.reply);
+        // Create bot bubble immediately and fill it as words stream in
+        const botBubble = appendMessage('model', '');
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let fullReply = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          fullReply += decoder.decode(value, { stream: true });
+          botBubble.textContent = fullReply;
+          scrollToBottom();
+        }
+
+        chatHistory.push({ role: 'model', text: fullReply.trim() });
       } catch {
         hideTyping();
         chatHistory.pop();

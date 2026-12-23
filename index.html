@@ -1223,6 +1223,52 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
+  function extractCodeAndText(raw) {
+      const codes = [];
+      const textOnly = String(raw || '')
+        .replace(/```(?:\w*)\n?([\s\S]*?)```/g, (_, code) => {
+          codes.push(code.trim());
+          return '';
+        })
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      return {
+        codeOnly: codes.join('\n\n'),
+        textOnly,
+      };
+    }
+
+    function updateMessageActions(row, rawText) {
+      const actions = row?.querySelector('.msg-actions');
+      if (!actions) return;
+
+      const { codeOnly, textOnly } = extractCodeAndText(rawText);
+      actions.innerHTML = '';
+
+      const makeBtn = (label, getContent) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mini-btn';
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          navigator.clipboard.writeText(getContent());
+          btn.textContent = 'Copied!';
+          setTimeout(() => (btn.textContent = label), 1500);
+        });
+        return btn;
+      };
+
+      if (codeOnly) {
+        actions.appendChild(makeBtn('Copy Code', () => codeOnly));
+        if (textOnly) {
+          actions.appendChild(makeBtn('Copy Text', () => textOnly));
+        }
+        actions.appendChild(makeBtn('Copy All', () => rawText));
+      } else if (rawText) {
+        actions.appendChild(makeBtn('Copy', () => rawText));
+      }
+    }
+
     function appendMessage(role, text, attachments = [], generatedImg = null) {
       const empty = messagesInner.querySelector('.empty-state');
       if (empty) empty.remove();
@@ -1237,14 +1283,19 @@
         wrap.innerHTML = ZORYN_AVATAR_SVG;
         bubble = document.createElement('div');
         bubble.className = 'bubble';
+        bubble.dataset.raw = text || '';
 
         if (generatedImg) {
           bubble.innerHTML = `
             <div class="gen-image-wrap">
               <img src="${generatedImg}" alt="Generated image" />
-              <div class="gen-image-bar">
-                <a class="download-img-btn" href="${generatedImg}" download="zoryn-image.png">Download PNG</a>
-              </div>
+              <a class="download-img-btn" href="${generatedImg}" download="zoryn-image.png" title="Download PNG" aria-label="Download PNG">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+              </a>
             </div>
             ${text ? renderMarkdown(text) : ''}
           `;
@@ -1257,17 +1308,8 @@
 
         const actions = document.createElement('div');
         actions.className = 'msg-actions';
-        const copyBtn = document.createElement('button');
-        copyBtn.type = 'button';
-        copyBtn.className = 'mini-btn';
-        copyBtn.textContent = 'Copy';
-        copyBtn.addEventListener('click', () => {
-          navigator.clipboard.writeText(bubble.dataset.raw || text);
-          copyBtn.textContent = 'Copied!';
-          setTimeout(() => (copyBtn.textContent = 'Copy'), 1500);
-        });
-        actions.appendChild(copyBtn);
         row.appendChild(actions);
+        updateMessageActions(row, text);
       } else {
         bubble = document.createElement('div');
         bubble.className = 'bubble';
